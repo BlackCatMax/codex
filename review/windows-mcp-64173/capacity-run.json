@@ -1,0 +1,274 @@
+[
+  {
+    "limit": 1,
+    "control": false,
+    "codes": [
+      5,
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "observations": [
+      {
+        "endpoint": "stdin",
+        "widened": false,
+        "requested": "0x80000000",
+        "win32": 0,
+        "granted": "0x00120089",
+        "has_instance_bit": false,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stdin",
+        "widened": true,
+        "requested": "0x80000004",
+        "win32": 0,
+        "granted": "0x0012008d",
+        "has_instance_bit": true,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stdout",
+        "widened": false,
+        "requested": "0x00100182",
+        "win32": 0,
+        "granted": "0x00100182",
+        "has_instance_bit": false,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stdout",
+        "widened": true,
+        "requested": "0x00100186",
+        "win32": 0,
+        "granted": "0x00100186",
+        "has_instance_bit": true,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stderr",
+        "widened": false,
+        "requested": "0x00100182",
+        "win32": 0,
+        "granted": "0x00100182",
+        "has_instance_bit": false,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stderr",
+        "widened": true,
+        "requested": "0x00100186",
+        "win32": 0,
+        "granted": "0x00100186",
+        "has_instance_bit": true,
+        "server_instance_limit": 1
+      }
+    ]
+  },
+  {
+    "limit": 2,
+    "control": false,
+    "codes": [
+      5,
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "observations": [
+      {
+        "endpoint": "stdin",
+        "widened": false,
+        "requested": "0x80000000",
+        "win32": 0,
+        "granted": "0x00120089",
+        "has_instance_bit": false,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stdin",
+        "widened": true,
+        "requested": "0x80000004",
+        "win32": 0,
+        "granted": "0x0012008d",
+        "has_instance_bit": true,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stdout",
+        "widened": false,
+        "requested": "0x00100182",
+        "win32": 0,
+        "granted": "0x00100182",
+        "has_instance_bit": false,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stdout",
+        "widened": true,
+        "requested": "0x00100186",
+        "win32": 0,
+        "granted": "0x00100186",
+        "has_instance_bit": true,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stderr",
+        "widened": false,
+        "requested": "0x00100182",
+        "win32": 0,
+        "granted": "0x00100182",
+        "has_instance_bit": false,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stderr",
+        "widened": true,
+        "requested": "0x00100186",
+        "win32": 0,
+        "granted": "0x00100186",
+        "has_instance_bit": true,
+        "server_instance_limit": 2
+      }
+    ]
+  },
+  {
+    "limit": 1,
+    "control": true,
+    "codes": [
+      231,
+      231,
+      231,
+      231,
+      231,
+      231
+    ],
+    "observations": [
+      {
+        "endpoint": "stdin",
+        "widened": false,
+        "requested": "0x80000000",
+        "win32": 0,
+        "granted": "0x00120089",
+        "has_instance_bit": false,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stdin",
+        "widened": true,
+        "requested": "0x80000004",
+        "win32": 0,
+        "granted": "0x0012008d",
+        "has_instance_bit": true,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stdout",
+        "widened": false,
+        "requested": "0x00100182",
+        "win32": 0,
+        "granted": "0x00100182",
+        "has_instance_bit": false,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stdout",
+        "widened": true,
+        "requested": "0x00100186",
+        "win32": 0,
+        "granted": "0x00100186",
+        "has_instance_bit": true,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stderr",
+        "widened": false,
+        "requested": "0x00100182",
+        "win32": 0,
+        "granted": "0x00100182",
+        "has_instance_bit": false,
+        "server_instance_limit": 1
+      },
+      {
+        "endpoint": "stderr",
+        "widened": true,
+        "requested": "0x00100186",
+        "win32": 0,
+        "granted": "0x00100186",
+        "has_instance_bit": true,
+        "server_instance_limit": 1
+      }
+    ]
+  },
+  {
+    "limit": 2,
+    "control": true,
+    "codes": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "observations": [
+      {
+        "endpoint": "stdin",
+        "widened": false,
+        "requested": "0x80000000",
+        "win32": 0,
+        "granted": "0x00120089",
+        "has_instance_bit": false,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stdin",
+        "widened": true,
+        "requested": "0x80000004",
+        "win32": 0,
+        "granted": "0x0012008d",
+        "has_instance_bit": true,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stdout",
+        "widened": false,
+        "requested": "0x00100182",
+        "win32": 0,
+        "granted": "0x00100182",
+        "has_instance_bit": false,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stdout",
+        "widened": true,
+        "requested": "0x00100186",
+        "win32": 0,
+        "granted": "0x00100186",
+        "has_instance_bit": true,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stderr",
+        "widened": false,
+        "requested": "0x00100182",
+        "win32": 0,
+        "granted": "0x00100182",
+        "has_instance_bit": false,
+        "server_instance_limit": 2
+      },
+      {
+        "endpoint": "stderr",
+        "widened": true,
+        "requested": "0x00100186",
+        "win32": 0,
+        "granted": "0x00100186",
+        "has_instance_bit": true,
+        "server_instance_limit": 2
+      }
+    ]
+  }
+]

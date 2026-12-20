@@ -1,0 +1,9 @@
+{
+  "commit": "ad29dc197acc3e38c27f01969b6826214825e188",
+  "blobs": {
+    "codex-rs/rmcp-client/Cargo.toml": "e349c8a1cf2bb2b5f666f5546b1b74aa7820e4f2",
+    "codex-rs/rmcp-client/src/local_stdio_io/windows.rs": "86dd57a9a1c92968a8eb83a177a587466ca33ab4",
+    "codex-rs/rmcp-client/src/local_stdio_io/windows_tests.rs": "2a78e1234bb87a1b6e15618d4b1d26e4116085cf",
+    "codex-rs/rmcp-client/src/local_stdio_io/mod.rs": "481e6ca47e6002aecbe545f902fa9ba3681b72d1"
+  }
+}

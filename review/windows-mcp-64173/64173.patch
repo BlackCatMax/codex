@@ -1,0 +1,615 @@
+diff --git a/codex-rs/rmcp-client/src/local_stdio_io/windows.rs b/codex-rs/rmcp-client/src/local_stdio_io/windows.rs
+index 86dd57a9a1c92968a8eb83a177a587466ca33ab4..edce3cd4e1d9544917af357f2751fb7971fcad91 100644
+--- a/codex-rs/rmcp-client/src/local_stdio_io/windows.rs
++++ b/codex-rs/rmcp-client/src/local_stdio_io/windows.rs
+@@ -4,6 +4,9 @@ use std::fs::File;
+ use std::fs::OpenOptions;
+ use std::io;
+ use std::os::windows::fs::OpenOptionsExt;
++use std::os::windows::io::AsRawHandle;
++use std::os::windows::io::FromRawHandle;
++use std::os::windows::io::OwnedHandle;
+ use std::ptr;
+ 
+ use codex_utils_pty::ChildStdin;
+@@ -12,15 +15,43 @@ use tokio::net::windows::named_pipe::NamedPipeServer;
+ use tokio::net::windows::named_pipe::PipeMode;
+ use tokio::net::windows::named_pipe::ServerOptions;
+ use uuid::Uuid;
++use windows_sys::Win32::Foundation::ERROR_NO_TOKEN;
++use windows_sys::Win32::Foundation::GENERIC_READ;
+ use windows_sys::Win32::Foundation::GENERIC_WRITE;
++use windows_sys::Win32::Foundation::HANDLE;
+ use windows_sys::Win32::Foundation::LocalFree;
+ use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+ use windows_sys::Win32::Security::Authorization::SDDL_REVISION_1;
++use windows_sys::Win32::Security::GetTokenInformation;
+ use windows_sys::Win32::Security::PSECURITY_DESCRIPTOR;
+ use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
++use windows_sys::Win32::Security::TOKEN_APPCONTAINER_INFORMATION;
++use windows_sys::Win32::Security::TOKEN_INFORMATION_CLASS;
++use windows_sys::Win32::Security::TOKEN_QUERY;
++use windows_sys::Win32::Security::SecurityDelegation;
++use windows_sys::Win32::Security::SecurityImpersonation;
++use windows_sys::Win32::Security::TokenAppContainerSid;
++use windows_sys::Win32::Security::TokenImpersonationLevel;
++use windows_sys::Win32::Security::TokenIsAppContainer;
++use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+ use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
++use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES;
++use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_DATA;
+ use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+ use windows_sys::Win32::Storage::FileSystem::SECURITY_SQOS_PRESENT;
++use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
++use windows_sys::Win32::System::Threading::GetCurrentProcess;
++use windows_sys::Win32::System::Threading::GetCurrentThread;
++use windows_sys::Win32::System::Threading::OpenProcessToken;
++use windows_sys::Win32::System::Threading::OpenThreadToken;
++
++const DEFAULT_OUTPUT_ACCESS: u32 = GENERIC_WRITE | FILE_READ_ATTRIBUTES;
++// GENERIC_WRITE includes FILE_CREATE_PIPE_INSTANCE on named pipes. Request
++// data writes, synchronous I/O and pipe mode attributes individually.
++const APP_CONTAINER_OUTPUT_ACCESS: u32 =
++    FILE_WRITE_DATA | SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES;
++// SECURITY_MAX_SID_SIZE: an eight-byte header and up to 15 DWORDs.
++const MAX_SID_SIZE: usize = 8 + 15 * size_of::<u32>();
+ 
+ pub(super) struct Stdio {
+     pub(super) stdin: NamedPipeServer,
+@@ -30,10 +61,24 @@ pub(super) struct Stdio {
+ 
+ impl Stdio {
+     pub(super) fn configure(command: &mut Command) -> io::Result<Self> {
+-        let security = PipeSecurity::new()?;
+-        let (stdin, child_stdin) = connected_pipe(Direction::ChildReads, &security)?;
+-        let (stdout, child_stdout) = connected_pipe(Direction::ChildWrites, &security)?;
+-        let (stderr, child_stderr) = connected_pipe(Direction::ChildWrites, &security)?;
++        // Token lookup and both ends of each pipe are opened on this blocking thread.
++        let token = open_effective_token()?;
++        let sid = app_container_sid(token.as_raw_handle())?;
++        let stdin_security = PipeSecurity::new(sid.as_deref().map(|sid| (sid, FILE_GENERIC_READ)))?;
++        let output_security = sid
++            .as_deref()
++            .map(|sid| PipeSecurity::new(Some((sid, APP_CONTAINER_OUTPUT_ACCESS))))
++            .transpose()?;
++        let (output_security, output_access) = match &output_security {
++            Some(security) => (security, APP_CONTAINER_OUTPUT_ACCESS),
++            None => (&stdin_security, DEFAULT_OUTPUT_ACCESS),
++        };
++        let (stdin, child_stdin) =
++            connected_pipe(Direction::ChildReads, &stdin_security, GENERIC_READ)?;
++        let (stdout, child_stdout) =
++            connected_pipe(Direction::ChildWrites, output_security, output_access)?;
++        let (stderr, child_stderr) =
++            connected_pipe(Direction::ChildWrites, output_security, output_access)?;
+         command
+             .stdin(ChildStdin::File(child_stdin.into()))
+             .stdout_handle(child_stdout.into())
+@@ -54,6 +99,7 @@ enum Direction {
+ fn connected_pipe(
+     direction: Direction,
+     security: &PipeSecurity,
++    client_access: u32,
+ ) -> io::Result<(NamedPipeServer, File)> {
+     let name = format!(r"\\.\pipe\codex-mcp-{}", Uuid::new_v4().simple());
+     let mut options = ServerOptions::new();
+@@ -63,16 +109,15 @@ fn connected_pipe(
+         .max_instances(1)
+         .reject_remote_clients(true);
+     let mut client = OpenOptions::new();
+-    client.security_qos_flags(SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT);
++    client
++        .access_mode(client_access)
++        .security_qos_flags(SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT);
+     match direction {
+         Direction::ChildReads => {
+             options.access_inbound(false).access_outbound(true);
+-            client.read(true);
+         }
+         Direction::ChildWrites => {
+             options.access_inbound(true).access_outbound(false);
+-            // Helpers can query the blocking mode of their stdout and stderr pipes.
+-            client.access_mode(GENERIC_WRITE | FILE_READ_ATTRIBUTES);
+         }
+     }
+     let mut attributes = SECURITY_ATTRIBUTES {
+@@ -92,15 +137,174 @@ fn connected_pipe(
+     Ok((server, child))
+ }
+ 
++fn open_effective_token() -> io::Result<OwnedHandle> {
++    let mut thread_token = ptr::null_mut();
++    // SAFETY: the current thread pseudo-handle is valid and thread_token is writable.
++    let thread_token = if unsafe {
++        OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, /*openasself*/ 1, &mut thread_token)
++    } != 0
++    {
++        // SAFETY: a successful call returned a new, owned token handle.
++        Ok(unsafe { OwnedHandle::from_raw_handle(thread_token) })
++    } else {
++        Err(io::Error::last_os_error())
++    };
++    select_effective_token(
++        thread_token,
++        |token| token_dword(token.as_raw_handle(), TokenImpersonationLevel),
++        open_process_token,
++    )
++}
++
++fn select_effective_token<T>(
++    thread_token: io::Result<T>,
++    thread_impersonation_level: impl FnOnce(&T) -> io::Result<u32>,
++    open_process_token: impl FnOnce() -> io::Result<T>,
++) -> io::Result<T> {
++    match thread_token {
++        Ok(token) => {
++            let level = thread_impersonation_level(&token)?;
++            if level != SecurityImpersonation as u32 && level != SecurityDelegation as u32 {
++                return Err(io::Error::new(
++                    io::ErrorKind::PermissionDenied,
++                    "insufficient impersonation level for MCP pipe token",
++                ));
++            }
++            Ok(token)
++        }
++        Err(error) if error.raw_os_error() == Some(ERROR_NO_TOKEN as i32) => open_process_token(),
++        Err(error) => Err(error),
++    }
++}
++
++fn open_process_token() -> io::Result<OwnedHandle> {
++    let mut token = ptr::null_mut();
++    // SAFETY: the current process pseudo-handle is valid and token is writable.
++    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
++        return Err(io::Error::last_os_error());
++    }
++    // SAFETY: a successful call returned a new, owned token handle.
++    Ok(unsafe { OwnedHandle::from_raw_handle(token) })
++}
++
++fn token_dword(token: HANDLE, class: TOKEN_INFORMATION_CLASS) -> io::Result<u32> {
++    let mut value = 0u32;
++    let mut size = 0;
++    // SAFETY: both out pointers are writable and the token buffer is one DWORD.
++    if unsafe {
++        GetTokenInformation(
++            token,
++            class,
++            ptr::from_mut(&mut value).cast(),
++            size_of::<u32>() as u32,
++            &mut size,
++        )
++    } == 0
++    {
++        return Err(io::Error::last_os_error());
++    }
++    if size as usize != size_of::<u32>() {
++        return Err(io::Error::new(
++            io::ErrorKind::InvalidData,
++            "unexpected MCP pipe token information size",
++        ));
++    }
++    Ok(value)
++}
++
++#[repr(C)]
++struct AppContainerTokenInformation {
++    info: TOKEN_APPCONTAINER_INFORMATION,
++    sid: [u8; MAX_SID_SIZE],
++}
++
++fn app_container_sid(token: HANDLE) -> io::Result<Option<String>> {
++    if token_dword(token, TokenIsAppContainer)? == 0 {
++        return Ok(None);
++    }
++
++    let mut buffer = AppContainerTokenInformation {
++        info: TOKEN_APPCONTAINER_INFORMATION {
++            TokenAppContainer: ptr::null_mut(),
++        },
++        sid: [0; MAX_SID_SIZE],
++    };
++    let capacity = size_of::<TOKEN_APPCONTAINER_INFORMATION>() + buffer.sid.len();
++    let mut size = 0;
++    // SAFETY: buffer is aligned and writable for capacity bytes, and size is writable.
++    if unsafe {
++        GetTokenInformation(
++            token,
++            TokenAppContainerSid,
++            ptr::from_mut(&mut buffer).cast(),
++            capacity as u32,
++            &mut size,
++        )
++    } == 0
++    {
++        return Err(io::Error::last_os_error());
++    }
++
++    validated_app_container_sid(&buffer, size as usize).map(Some)
++}
++
++fn validated_app_container_sid(
++    buffer: &AppContainerTokenInformation,
++    size: usize,
++) -> io::Result<String> {
++    let invalid_sid = || {
++        io::Error::new(
++            io::ErrorKind::PermissionDenied,
++            "missing or invalid MCP AppContainer token SID",
++        )
++    };
++    let payload_size = size
++        .checked_sub(size_of::<TOKEN_APPCONTAINER_INFORMATION>())
++        .ok_or_else(invalid_sid)?;
++    let sid_offset = buffer
++        .info
++        .TokenAppContainer
++        .addr()
++        .checked_sub(buffer.sid.as_ptr().addr())
++        .ok_or_else(invalid_sid)?;
++    // Verify that the returned pointer and full SID lie inside the returned payload.
++    // Use the owning buffer for all reads.
++    let sid = buffer
++        .sid
++        .get(sid_offset..payload_size)
++        .ok_or_else(invalid_sid)?;
++    // winnt.h defines authority 15, package base RID 2, and 8 or 12 RIDs
++    // for a parent or child package SID respectively.
++    let [1, count @ (8 | 12), 0, 0, 0, 0, 0, 15, rids @ ..] = sid else {
++        return Err(invalid_sid());
++    };
++    let rids = rids
++        .get(..usize::from(*count) * size_of::<u32>())
++        .ok_or_else(invalid_sid)?;
++    if !rids.starts_with(&2u32.to_le_bytes()) {
++        return Err(invalid_sid());
++    }
++
++    let mut sid = String::from("S-1-15");
++    for rid in rids.as_chunks::<4>().0 {
++        sid.push('-');
++        sid.push_str(&u32::from_le_bytes(*rid).to_string());
++    }
++    Ok(sid)
++}
++
+ struct PipeSecurity(PSECURITY_DESCRIPTOR);
+ 
+ impl PipeSecurity {
+-    fn new() -> io::Result<Self> {
+-        // Only the pipe owner and SYSTEM can open the single local instance.
+-        let sddl: Vec<u16> = "D:P(A;;GA;;;SY)(A;;GA;;;OW)"
+-            .encode_utf16()
+-            .chain(std::iter::once(0))
+-            .collect();
++    fn new(app_container_grant: Option<(&str, u32)>) -> io::Result<Self> {
++        let dacl = "D:P(A;;GA;;;SY)(A;;GA;;;OW)";
++        let mut sddl: Vec<u16> = match app_container_grant {
++            Some((sid, access)) => format!("{dacl}(A;;0x{access:08x};;;{sid})")
++                .encode_utf16()
++                .collect(),
++            None => dacl.encode_utf16().collect(),
++        };
++        sddl.push(0);
+         let mut descriptor = ptr::null_mut();
+         // SAFETY: sddl is NUL-terminated and descriptor is a valid writable out
+         // pointer. On success Windows transfers a LocalFree-owned allocation.
+diff --git a/codex-rs/rmcp-client/src/local_stdio_io/windows_tests.rs b/codex-rs/rmcp-client/src/local_stdio_io/windows_tests.rs
+index 2a78e1234bb87a1b6e15618d4b1d26e4116085cf..713329c61a6c111c4d4bdcdaad1829b081cfe45f 100644
+--- a/codex-rs/rmcp-client/src/local_stdio_io/windows_tests.rs
++++ b/codex-rs/rmcp-client/src/local_stdio_io/windows_tests.rs
+@@ -1,22 +1,304 @@
+-//! Checks the access rights of the synchronous pipe endpoint inherited by a helper.
++//! Checks the MCP pipe token binding, DACL, and synchronous child endpoint rights.
+ 
+ #![cfg(test)]
+ 
++use std::fs::File;
+ use std::io;
++use std::io::Write;
+ use std::os::windows::io::AsRawHandle;
+ use std::ptr;
++use std::slice;
+ 
++use tokio::io::AsyncReadExt;
++use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
++use windows_sys::Win32::Foundation::ERROR_CANT_OPEN_ANONYMOUS;
++use windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE;
++use windows_sys::Win32::Foundation::ERROR_NO_TOKEN;
++use windows_sys::Win32::Security::ACE_HEADER;
++use windows_sys::Win32::Security::GetAce;
++use windows_sys::Win32::Security::GetSecurityDescriptorControl;
++use windows_sys::Win32::Security::GetSecurityDescriptorDacl;
++use windows_sys::Win32::Security::SE_DACL_PROTECTED;
++use windows_sys::Win32::Security::SecurityAnonymous;
++use windows_sys::Win32::Security::SecurityDelegation;
++use windows_sys::Win32::Security::SecurityIdentification;
++use windows_sys::Win32::Security::SecurityImpersonation;
++use windows_sys::Win32::Security::TOKEN_APPCONTAINER_INFORMATION;
++use windows_sys::Win32::Storage::FileSystem::FILE_CREATE_PIPE_INSTANCE;
++use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+ use windows_sys::Win32::System::Pipes::GetNamedPipeHandleStateW;
++use windows_sys::Win32::System::Pipes::PIPE_NOWAIT;
++use windows_sys::Win32::System::Pipes::SetNamedPipeHandleState;
+ 
++use super::APP_CONTAINER_OUTPUT_ACCESS;
++use super::AppContainerTokenInformation;
++use super::DEFAULT_OUTPUT_ACCESS;
+ use super::Direction;
++use super::MAX_SID_SIZE;
+ use super::PipeSecurity;
++use super::app_container_sid;
+ use super::connected_pipe;
++use super::open_effective_token;
++use super::select_effective_token;
++use super::validated_app_container_sid;
++
++const PACKAGE_SID: &str = "S-1-15-2-11-22-33-44-55-66-77";
++// Well-known SIDs encoded independently of PipeSecurity's SDDL.
++const SYSTEM_SID: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0]; // S-1-5-18
++const OWNER_RIGHTS_SID: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 3, 4, 0, 0, 0]; // S-1-3-4
++
++fn package_sid_bytes() -> [u8; 40] {
++    let mut sid = [0; 40];
++    sid[..8].copy_from_slice(&[1, 8, 0, 0, 0, 0, 0, 15]);
++    for (rid, bytes) in [2u32, 11, 22, 33, 44, 55, 66, 77]
++        .into_iter()
++        .zip(sid[8..].chunks_exact_mut(4))
++    {
++        bytes.copy_from_slice(&rid.to_le_bytes());
++    }
++    sid
++}
+ 
+ #[test]
+-fn child_can_read_output_pipe_mode() -> io::Result<()> {
++fn app_container_sid_must_be_an_exact_package_sid_inside_the_token_payload() -> io::Result<()> {
++    let mut buffer = AppContainerTokenInformation {
++        info: TOKEN_APPCONTAINER_INFORMATION {
++            TokenAppContainer: ptr::null_mut(),
++        },
++        sid: [0; MAX_SID_SIZE],
++    };
++    let sid = package_sid_bytes();
++    let size = size_of::<TOKEN_APPCONTAINER_INFORMATION>() + sid.len();
++    buffer.sid[..sid.len()].copy_from_slice(&sid);
++    assert!(validated_app_container_sid(&buffer, size).is_err());
++
++    buffer.info.TokenAppContainer = buffer.sid.as_mut_ptr().cast();
++    assert_eq!(validated_app_container_sid(&buffer, size)?, PACKAGE_SID);
++    assert!(validated_app_container_sid(&buffer, size - 1).is_err());
++
++    // Both broad application package groups have two RIDs.
++    buffer.sid[1] = 2;
++    for group in [1, 2] {
++        buffer.sid[12] = group;
++        assert!(validated_app_container_sid(&buffer, size).is_err());
++    }
++    // Capability SID, and unexpected authority or revision.
++    for (index, value) in [(8, 3), (7, 5), (0, 2)] {
++        buffer.sid[..sid.len()].copy_from_slice(&sid);
++        buffer.sid[index] = value;
++        assert!(validated_app_container_sid(&buffer, size).is_err());
++    }
++
++    buffer.sid[..sid.len()].copy_from_slice(&sid);
++    buffer.sid[1] = 12;
++    buffer.sid[sid.len()] = 88;
++    assert_eq!(
++        validated_app_container_sid(&buffer, size + 16)?,
++        format!("{PACKAGE_SID}-88-0-0-0")
++    );
++
++    buffer.info.TokenAppContainer = buffer.sid[sid.len()..].as_mut_ptr().cast();
++    assert!(validated_app_container_sid(&buffer, size).is_err());
++    Ok(())
++}
++
++#[test]
++fn usable_thread_token_takes_precedence_over_the_process_token() -> io::Result<()> {
++    for level in [SecurityImpersonation, SecurityDelegation] {
++        let token = select_effective_token(
++            Ok("thread token"),
++            |token| {
++                assert_eq!(*token, "thread token");
++                Ok(level as u32)
++            },
++            || panic!("a usable thread token must take precedence"),
++        )?;
++        assert_eq!(token, "thread token");
++    }
++    Ok(())
++}
++
++#[test]
++fn no_thread_token_selects_the_process_token() -> io::Result<()> {
++    let token = select_effective_token(
++        Err(io::Error::from_raw_os_error(ERROR_NO_TOKEN as i32)),
++        |_| panic!("there is no thread token to query"),
++        || Ok("process token"),
++    )?;
++    assert_eq!(token, "process token");
++    Ok(())
++}
++
++#[test]
++fn other_thread_open_errors_do_not_select_the_process_token() {
++    for code in [
++        ERROR_ACCESS_DENIED,
++        ERROR_CANT_OPEN_ANONYMOUS,
++        ERROR_INVALID_HANDLE,
++    ] {
++        let result = select_effective_token::<()>(
++            Err(io::Error::from_raw_os_error(code as i32)),
++            |_| panic!("an unopened thread token must not be queried"),
++            || panic!("a thread token error must be returned"),
++        );
++        assert_eq!(
++            result.err().and_then(|error| error.raw_os_error()),
++            Some(code as i32)
++        );
++    }
++}
++
++#[test]
++fn unusable_thread_impersonation_does_not_select_the_process_token() {
++    for level in [SecurityAnonymous, SecurityIdentification] {
++        let result = select_effective_token(
++            Ok(()),
++            |_| Ok(level as u32),
++            || panic!("an unusable thread token must be rejected"),
++        );
++        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::PermissionDenied));
++    }
++}
++
++#[test]
++fn no_token_error_when_querying_an_open_thread_token_does_not_fall_back() {
++    let result = select_effective_token(
++        Ok(()),
++        |_| Err(io::Error::from_raw_os_error(ERROR_NO_TOKEN as i32)),
++        || panic!("a thread token query error must be returned"),
++    );
++    assert_eq!(
++        result.err().and_then(|error| error.raw_os_error()),
++        Some(ERROR_NO_TOKEN as i32)
++    );
++}
++
++#[test]
++fn process_open_error_after_no_thread_token_is_returned() {
++    let result = select_effective_token::<()>(
++        Err(io::Error::from_raw_os_error(ERROR_NO_TOKEN as i32)),
++        |_| panic!("there is no thread token to query"),
++        || Err(io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32)),
++    );
++    assert_eq!(
++        result.err().and_then(|error| error.raw_os_error()),
++        Some(ERROR_ACCESS_DENIED as i32)
++    );
++}
++
++#[test]
++fn token_query_failure_cannot_select_the_default_dacl() {
++    assert!(
++        matches!(app_container_sid(ptr::null_mut()), Err(error) if error.raw_os_error().is_some())
++    );
++}
++
++#[test]
++fn protected_pipe_dacl_adds_one_directional_package_ace() -> io::Result<()> {
++    // GENERIC_ALL is stored as 0x10000000 in the descriptor before object-specific mapping.
++    let base = [(0x1000_0000, SYSTEM_SID), (0x1000_0000, OWNER_RIGHTS_SID)];
++    assert_dacl_aces(&PipeSecurity::new(None)?, &base)?;
++    assert_eq!(APP_CONTAINER_OUTPUT_ACCESS & FILE_CREATE_PIPE_INSTANCE, 0);
++    let sid = package_sid_bytes();
++    for (grant, mask) in [
++        (FILE_GENERIC_READ, 0x0012_0089u32),
++        (APP_CONTAINER_OUTPUT_ACCESS, 0x0010_0182u32),
++    ] {
++        let expected = [base[0], base[1], (mask, sid.as_slice())];
++        assert_dacl_aces(&PipeSecurity::new(Some((PACKAGE_SID, grant)))?, &expected)?;
++    }
++    Ok(())
++}
++
++fn assert_dacl_aces(security: &PipeSecurity, expected: &[(u32, &[u8])]) -> io::Result<()> {
++    let (mut control, mut revision) = (0, 0);
++    let (mut present, mut acl, mut defaulted) = (0, ptr::null_mut(), 0);
++    // SAFETY: security holds a live, Windows-validated descriptor and the output slots are writable.
++    if unsafe { GetSecurityDescriptorControl(security.0, &mut control, &mut revision) } == 0
++        || unsafe { GetSecurityDescriptorDacl(security.0, &mut present, &mut acl, &mut defaulted) }
++            == 0
++    {
++        return Err(io::Error::last_os_error());
++    }
++    assert_ne!(control & SE_DACL_PROTECTED, 0);
++    assert_ne!(present, 0);
++    assert!(!acl.is_null());
++    // SAFETY: the ACL is part of the descriptor and remains live throughout this function.
++    let count = unsafe { (*acl).AceCount };
++    let mut actual = (0..u32::from(count))
++        .map(|index| {
++            let mut ace = ptr::null_mut();
++            // SAFETY: acl is live, index is in range, and ace is writable.
++            if unsafe { GetAce(acl, index, &mut ace) } == 0 {
++                return Err(io::Error::last_os_error());
++            }
++            // SAFETY: GetAce returned a complete ACE from the live ACL.
++            let bytes = unsafe {
++                let size = usize::from((*ace.cast::<ACE_HEADER>()).AceSize);
++                slice::from_raw_parts(ace.cast::<u8>(), size)
++            };
++            assert_eq!(&bytes[..2], &[0, 0]); // ACCESS_ALLOWED_ACE_TYPE, no inheritance flags.
++            let mask = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
++            Ok((mask, bytes[8..].to_vec()))
++        })
++        .collect::<io::Result<Vec<_>>>()?;
++    let mut expected = expected
++        .iter()
++        .map(|(mask, sid)| (*mask, sid.to_vec()))
++        .collect::<Vec<_>>();
++    actual.sort_unstable();
++    expected.sort_unstable();
++    assert_eq!(actual, expected);
++    Ok(())
++}
++
++#[test]
++fn non_app_container_child_can_read_output_pipe_mode() -> io::Result<()> {
++    let token = open_effective_token()?;
++    if app_container_sid(token.as_raw_handle())?.is_some() {
++        eprintln!("N/A: the original output DACL is a non-AppContainer control");
++        return Ok(());
++    }
++    let runtime = tokio::runtime::Runtime::new()?;
++    let _guard = runtime.enter();
++    let (_server, child) = connected_pipe(
++        Direction::ChildWrites,
++        &PipeSecurity::new(None)?,
++        DEFAULT_OUTPUT_ACCESS,
++    )?;
++    output_pipe_mode(&child).map(|_| ())
++}
++
++#[test]
++#[ignore = "same-process NOWAIT diagnostic; run it separately from native stdio coverage"]
++fn probe_local_restricted_output_nowait() -> io::Result<()> {
+     let runtime = tokio::runtime::Runtime::new()?;
+     let _guard = runtime.enter();
+-    let (_server, child) = connected_pipe(Direction::ChildWrites, &PipeSecurity::new()?)?;
++    let token = open_effective_token()?;
++    let sid = app_container_sid(token.as_raw_handle())?;
++    let security = PipeSecurity::new(Some((
++        sid.as_deref().unwrap_or(PACKAGE_SID),
++        APP_CONTAINER_OUTPUT_ACCESS,
++    )))?;
++    let (mut server, mut child) =
++        connected_pipe(Direction::ChildWrites, &security, APP_CONTAINER_OUTPUT_ACCESS)?;
++    let mode = PIPE_NOWAIT;
++    // SAFETY: child is a live pipe handle, mode is readable, and the optional arguments are null.
++    if unsafe { SetNamedPipeHandleState(child.as_raw_handle(), &mode, ptr::null(), ptr::null()) }
++        == 0
++    {
++        return Err(io::Error::last_os_error());
++    }
++    assert_ne!(output_pipe_mode(&child)? & PIPE_NOWAIT, 0);
++    child.write_all(b"test")?;
++    drop(child);
++    let mut actual = [0; 4];
++    runtime.block_on(server.read_exact(&mut actual))?;
++    assert_eq!(&actual, b"test");
++    Ok(())
++}
++
++fn output_pipe_mode(child: &File) -> io::Result<u32> {
+     let mut mode = 0;
+     // SAFETY: the file owns a live pipe handle and mode is writable for the call.
+     if unsafe {
+@@ -33,5 +315,5 @@ fn child_can_read_output_pipe_mode() -> io::Result<()> {
+     {
+         return Err(io::Error::last_os_error());
+     }
+-    Ok(())
++    Ok(mode)
+ }

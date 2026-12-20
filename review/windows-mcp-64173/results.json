@@ -1,0 +1,156 @@
+{
+  "verified_against": "ad29dc197acc3e38c27f01969b6826214825e188",
+  "patched": {
+    "codex-rs/rmcp-client/src/local_stdio_io/windows.rs": "23b9e2380bb201cca73d1c1c1e983690fae0a81eead22adc36724fe8e3489fd3",
+    "codex-rs/rmcp-client/src/local_stdio_io/windows_tests.rs": "97fd0b876bb80926c14890e59bcea219b14bfd7e22191529f68f449ec2ee6d0c"
+  },
+  "patch_sha256": "090b8cd4d1985eb751cb73269964ee534d3ae93e414631db383eb322672dd74a",
+  "reverse_verified": true,
+  "prior_native_sid_check": {
+    "result": "HOLD",
+    "observations": [
+      {
+        "endpoint": 0,
+        "test": 0,
+        "actual": 0,
+        "expected": 0,
+        "granted": 1179785
+      },
+      {
+        "endpoint": 0,
+        "test": 1,
+        "actual": 5,
+        "expected": 5,
+        "granted": 0
+      },
+      {
+        "endpoint": 0,
+        "test": 2,
+        "actual": 0,
+        "expected": 0,
+        "granted": 1179785
+      },
+      {
+        "endpoint": 0,
+        "test": 3,
+        "actual": 0,
+        "expected": 5,
+        "granted": 1179789
+      },
+      {
+        "endpoint": 1,
+        "test": 0,
+        "actual": 0,
+        "expected": 0,
+        "granted": 1048962
+      },
+      {
+        "endpoint": 1,
+        "test": 1,
+        "actual": 5,
+        "expected": 5,
+        "granted": 0
+      },
+      {
+        "endpoint": 1,
+        "test": 2,
+        "actual": 0,
+        "expected": 0,
+        "granted": 1048962
+      },
+      {
+        "endpoint": 1,
+        "test": 3,
+        "actual": 0,
+        "expected": 5,
+        "granted": 1048966
+      },
+      {
+        "endpoint": 2,
+        "test": 0,
+        "actual": 0,
+        "expected": 0,
+        "granted": 1048962
+      },
+      {
+        "endpoint": 2,
+        "test": 1,
+        "actual": 5,
+        "expected": 5,
+        "granted": 0
+      },
+      {
+        "endpoint": 2,
+        "test": 2,
+        "actual": 0,
+        "expected": 0,
+        "granted": 1048962
+      },
+      {
+        "endpoint": 2,
+        "test": 3,
+        "actual": 0,
+        "expected": 5,
+        "granted": 1048966
+      }
+    ],
+    "profiles_removed": [
+      0,
+      1
+    ]
+  },
+  "prior_mxc_capacity": [
+    {
+      "capacity": 1,
+      "control_acl": false,
+      "second_open_win32": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ],
+      "ordinary_masks_ok": true
+    },
+    {
+      "capacity": 2,
+      "control_acl": false,
+      "second_open_win32": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ],
+      "ordinary_masks_ok": true
+    },
+    {
+      "capacity": 1,
+      "control_acl": true,
+      "second_open_win32": [
+        231,
+        231,
+        231,
+        231,
+        231,
+        231
+      ],
+      "ordinary_masks_ok": true
+    },
+    {
+      "capacity": 2,
+      "control_acl": true,
+      "second_open_win32": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ordinary_masks_ok": true
+    }
+  ]
+}
