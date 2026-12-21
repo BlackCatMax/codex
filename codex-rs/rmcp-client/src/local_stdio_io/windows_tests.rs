@@ -35,6 +35,7 @@ use super::AppContainerTokenInformation;
 use super::DEFAULT_OUTPUT_ACCESS;
 use super::Direction;
 use super::MAX_SID_SIZE;
+use super::PipeNamespace;
 use super::PipeSecurity;
 use super::app_container_sid;
 use super::connected_pipe;
@@ -253,6 +254,19 @@ fn assert_dacl_aces(security: &PipeSecurity, expected: &[(u32, &[u8])]) -> io::R
 }
 
 #[test]
+fn pipe_names_follow_the_effective_token_namespace() {
+    for (is_app_container, prefix) in [
+        (false, r"\\.\pipe\codex-mcp-"),
+        (true, r"\\.\pipe\LOCAL\codex-mcp-"),
+    ] {
+        let name = PipeNamespace::for_app_container(is_app_container).private_name();
+        let suffix = name.strip_prefix(prefix).expect("pipe namespace");
+        assert_eq!(suffix.len(), 32);
+        assert!(suffix.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+}
+
+#[test]
 fn non_app_container_child_can_read_output_pipe_mode() -> io::Result<()> {
     let token = open_effective_token()?;
     if app_container_sid(token.as_raw_handle())?.is_some() {
@@ -262,6 +276,7 @@ fn non_app_container_child_can_read_output_pipe_mode() -> io::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let _guard = runtime.enter();
     let (_server, child) = connected_pipe(
+        PipeNamespace::Default,
         Direction::ChildWrites,
         &PipeSecurity::new(None)?,
         DEFAULT_OUTPUT_ACCESS,
@@ -280,8 +295,12 @@ fn probe_local_restricted_output_nowait() -> io::Result<()> {
         sid.as_deref().unwrap_or(PACKAGE_SID),
         APP_CONTAINER_OUTPUT_ACCESS,
     )))?;
-    let (mut server, mut child) =
-        connected_pipe(Direction::ChildWrites, &security, APP_CONTAINER_OUTPUT_ACCESS)?;
+    let (mut server, mut child) = connected_pipe(
+        PipeNamespace::for_app_container(sid.is_some()),
+        Direction::ChildWrites,
+        &security,
+        APP_CONTAINER_OUTPUT_ACCESS,
+    )?;
     let mode = PIPE_NOWAIT;
     // SAFETY: child is a live pipe handle, mode is readable, and the optional arguments are null.
     if unsafe { SetNamedPipeHandleState(child.as_raw_handle(), &mode, ptr::null(), ptr::null()) }

@@ -64,6 +64,7 @@ impl Stdio {
         // Token lookup and both ends of each pipe are opened on this blocking thread.
         let token = open_effective_token()?;
         let sid = app_container_sid(token.as_raw_handle())?;
+        let namespace = PipeNamespace::for_app_container(sid.is_some());
         let stdin_security = PipeSecurity::new(sid.as_deref().map(|sid| (sid, FILE_GENERIC_READ)))?;
         let output_security = sid
             .as_deref()
@@ -73,12 +74,24 @@ impl Stdio {
             Some(security) => (security, APP_CONTAINER_OUTPUT_ACCESS),
             None => (&stdin_security, DEFAULT_OUTPUT_ACCESS),
         };
-        let (stdin, child_stdin) =
-            connected_pipe(Direction::ChildReads, &stdin_security, GENERIC_READ)?;
-        let (stdout, child_stdout) =
-            connected_pipe(Direction::ChildWrites, output_security, output_access)?;
-        let (stderr, child_stderr) =
-            connected_pipe(Direction::ChildWrites, output_security, output_access)?;
+        let (stdin, child_stdin) = connected_pipe(
+            namespace,
+            Direction::ChildReads,
+            &stdin_security,
+            GENERIC_READ,
+        )?;
+        let (stdout, child_stdout) = connected_pipe(
+            namespace,
+            Direction::ChildWrites,
+            output_security,
+            output_access,
+        )?;
+        let (stderr, child_stderr) = connected_pipe(
+            namespace,
+            Direction::ChildWrites,
+            output_security,
+            output_access,
+        )?;
         command
             .stdin(ChildStdin::File(child_stdin.into()))
             .stdout_handle(child_stdout.into())
@@ -96,12 +109,38 @@ enum Direction {
     ChildWrites,
 }
 
+#[derive(Clone, Copy)]
+enum PipeNamespace {
+    Default,
+    AppContainer,
+}
+
+impl PipeNamespace {
+    fn for_app_container(is_app_container: bool) -> Self {
+        if is_app_container {
+            Self::AppContainer
+        } else {
+            Self::Default
+        }
+    }
+
+    fn private_name(self) -> String {
+        // Windows documents the LOCAL prefix for named pipes in an AppContainer.
+        let prefix = match self {
+            Self::Default => r"\\.\pipe\codex-mcp-",
+            Self::AppContainer => r"\\.\pipe\LOCAL\codex-mcp-",
+        };
+        format!("{prefix}{}", Uuid::new_v4().simple())
+    }
+}
+
 fn connected_pipe(
+    namespace: PipeNamespace,
     direction: Direction,
     security: &PipeSecurity,
     client_access: u32,
 ) -> io::Result<(NamedPipeServer, File)> {
-    let name = format!(r"\\.\pipe\codex-mcp-{}", Uuid::new_v4().simple());
+    let name = namespace.private_name();
     let mut options = ServerOptions::new();
     options
         .pipe_mode(PipeMode::Byte)
